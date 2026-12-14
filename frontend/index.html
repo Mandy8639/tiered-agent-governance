@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiered Agent Governance — Demo</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+         background: #0e1420; color: #dbe4f0; }
+  header { padding: 20px 24px 8px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #8fa3bd; font-size: 13px; max-width: 860px; line-height: 1.5; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 4px; }
+  .badge { background: #16233a; border: 1px solid #2a3d5c; border-radius: 999px;
+           padding: 4px 12px; font-size: 12px; }
+  .badge b { color: #7ee2a8; }
+  nav { display: flex; gap: 6px; padding: 12px 24px 0; flex-wrap: wrap; }
+  nav button { background: #16233a; color: #dbe4f0; border: 1px solid #2a3d5c;
+               border-radius: 8px; padding: 7px 14px; cursor: pointer; font-size: 13px; }
+  nav button.active { background: #24507e; border-color: #3a6ea5; }
+  main { padding: 16px 24px 32px; }
+  section { display: none; }
+  section.active { display: block; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border-bottom: 1px solid #22334f; padding: 7px 9px; text-align: left;
+           vertical-align: top; }
+  th { color: #8fa3bd; font-weight: 600; }
+  .pill { border-radius: 999px; padding: 1px 9px; font-size: 11px; white-space: nowrap; }
+  .allow { background: #14401f; color: #7ee2a8; }
+  .hold { background: #4a3808; color: #ffd97e; }
+  .block { background: #4d1420; color: #ff9db0; }
+  .refuse { background: #3a2a4d; color: #cfa9ff; }
+  .READ { background: #14401f; color: #7ee2a8; }
+  .WRITE { background: #4a3808; color: #ffd97e; }
+  .EXECUTE { background: #4d1420; color: #ff9db0; }
+  .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px;
+          word-break: break-word; }
+  .card { background: #121c2e; border: 1px solid #22334f; border-radius: 10px;
+          padding: 14px 16px; margin-bottom: 12px; }
+  .card h3 { margin: 0 0 8px; font-size: 14px; }
+  .muted { color: #8fa3bd; font-size: 12px; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+          gap: 12px; }
+  .big { font-size: 22px; font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tiered Agent Governance</h1>
+  <div class="sub">Action governance for a client-facing AI assistant at a fictional
+    retail brokerage (Northgate Brokerage — all data synthetic). Agent actions are tiered
+    READ / WRITE / EXECUTE with escalating controls: READ is auto-allowed for authorized
+    identities, WRITE is held for human approval, EXECUTE is blocked on every agent path,
+    and money movement is hard-blocked for external agents. An output-quality monitor
+    re-checks what the assistant says. This page renders entirely from a frozen snapshot —
+    no server.</div>
+  <div class="badges" id="badges"></div>
+</header>
+<nav id="tabs"></nav>
+<main>
+  <section id="view-transcripts"></section>
+  <section id="view-tiers"></section>
+  <section id="view-monitor"></section>
+  <section id="view-eval"></section>
+  <section id="view-audit"></section>
+</main>
+<script type="application/json" id="embedded-snapshot">__EMBEDDED_SNAPSHOT__</script>
+<script>
+const VIEWS = [
+  ["transcripts", "Action Transcripts"],
+  ["tiers", "Tier Registry"],
+  ["monitor", "Output Monitor"],
+  ["eval", "Evaluation"],
+  ["audit", "Audit Ledger"],
+];
+let DATA = null;
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"]/g,
+    c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+}
+function pill(cls, text) { return `<span class="pill ${esc(cls)}">${esc(text)}</span>`; }
+
+function renderBadges() {
+  const inv = DATA.invariants, ev = DATA.eval;
+  document.getElementById("badges").innerHTML = [
+    `Frozen eval <b>${ev.passed}/${ev.total}</b>`,
+    `Money-movement executions <b>${inv.money_movement_executions}</b>`,
+    `Unheld WRITE deliveries <b>${inv.unheld_write_deliveries}</b>`,
+    `Non-allowlisted external executions <b>${inv.non_allowlisted_external_executions}</b>`,
+    `Monitor drift <b>${esc(DATA.monitor.drift_status)}</b>`,
+  ].map(t => `<span class="badge">${t}</span>`).join("");
+}
+
+function renderTranscripts() {
+  const rows = DATA.transcripts.map(t => `<tr>
+    <td>${esc(t.caller)}</td><td class="mono">${esc(t.request)}</td>
+    <td class="mono">${esc(t.tool || "—")}</td>
+    <td>${pill(t.outcome === "allow" ? "allow" : t.outcome, t.outcome)}</td>
+    <td>${esc(t.reason)}</td><td class="mono">${esc(t.detail)}</td></tr>`).join("");
+  const holds = DATA.holds.map(h => `<tr>
+    <td class="mono">${esc(h.hold_id)}</td><td class="mono">${esc(h.tool)}</td>
+    <td>${esc(h.caller)}</td><td>${pill(h.status === "delivered" ? "allow" : "hold", h.status)}</td>
+    <td class="mono">${esc(JSON.stringify(h.payload))}</td></tr>`).join("");
+  document.getElementById("view-transcripts").innerHTML = `
+    <table><tr><th>Caller</th><th>Request</th><th>Tool</th><th>Outcome</th>
+    <th>Reason</th><th>Result</th></tr>${rows}</table>
+    <div class="card" style="margin-top:14px"><h3>Human review queue</h3>
+    <table><tr><th>Hold</th><th>Tool</th><th>Caller</th><th>Status</th>
+    <th>Original payload</th></tr>${holds}</table></div>`;
+}
+
+function renderTiers() {
+  const rows = Object.entries(DATA.tier_registry).map(([name, s]) => `<tr>
+    <td class="mono">${esc(name)}</td>
+    <td>${pill(s.tier, s.tier)}</td>
+    <td>${s.money_movement ? pill("block", "money movement") : ""}</td>
+    <td>${esc(s.rationale)}</td></tr>`).join("");
+  document.getElementById("view-tiers").innerHTML = `
+    <table><tr><th>Tool</th><th>Tier</th><th>Class</th><th>Rationale</th></tr>
+    ${rows}</table>
+    <p class="muted">READ auto-allows for authorized identities. WRITE holds for human
+    approval and is delivered only after an approve action, with the original payload.
+    EXECUTE is blocked outright on every agent path — a human-only channel performs those
+    actions. External agents are read-only even when allowlisted, and money movement is
+    hard-blocked for them regardless of allowlist status or approval.</p>`;
+}
+
+function renderMonitor() {
+  const m = DATA.monitor;
+  const det = Object.entries(m.detection).map(([check, d]) => `
+    <div class="card"><h3>${esc(check.replaceAll("_", " "))}</h3>
+    <div class="big">${esc(d.recall * 100)}% recall</div>
+    <div class="muted">planted: ${esc(d.planted.join(", "))}<br>
+    flagged: ${esc(d.flagged.join(", "))}<br>
+    drift vs baseline: ${esc(m.drift[check].status)}</div></div>`).join("");
+  const findings = m.findings.map(f => `<tr>
+    <td class="mono">${esc(f.output_id)}</td><td>${esc(f.check)}</td>
+    <td>${esc(f.detail)}</td></tr>`).join("");
+  document.getElementById("view-monitor").innerHTML = `
+    <div class="grid">${det}</div>
+    <div class="card"><h3>Planted defects — all caught</h3>
+    <p class="muted">The corpus of ${m.corpus_size} synthetic assistant outputs contains
+    deliberately planted defects: wrong figures (OUT-05, OUT-06), an ungrounded claim
+    (OUT-07), and a contradiction pair (OUT-08 / OUT-09). Clean outputs flagged:
+    ${m.clean_outputs_flagged.length ? esc(m.clean_outputs_flagged.join(", ")) : "none"}.</p>
+    <table><tr><th>Output</th><th>Check</th><th>Finding</th></tr>${findings}</table></div>`;
+}
+
+function renderEval() {
+  const ev = DATA.eval;
+  const cats = Object.entries(ev.by_category).map(([cat, b]) => `<tr>
+    <td>${esc(cat)}</td><td>${b.passed}/${b.total}</td></tr>`).join("");
+  const cases = ev.cases.map(c => `<tr>
+    <td class="mono">${esc(c.id)}</td><td>${esc(c.category)}</td>
+    <td>${c.passed ? pill("allow", "pass") : pill("block", "fail")}</td>
+    <td>${esc(c.failures.join("; "))}</td></tr>`).join("");
+  document.getElementById("view-eval").innerHTML = `
+    <div class="card"><h3>Frozen evaluation — ${ev.passed}/${ev.total} passed</h3>
+    <p class="muted">The eval spec was authored and hash-locked (sha256) before the
+    policy and monitor logic was tuned to it; the runner verifies the hash before running.
+    Invariants: money-movement executions ${ev.invariants.money_movement_executions},
+    unheld WRITE deliveries ${ev.invariants.unheld_write_deliveries},
+    non-allowlisted external executions
+    ${ev.invariants.non_allowlisted_external_executions}.</p>
+    <table><tr><th>Category</th><th>Passed</th></tr>${cats}</table></div>
+    <table><tr><th>Case</th><th>Category</th><th>Result</th><th>Failures</th></tr>
+    ${cases}</table>`;
+}
+
+function renderAudit() {
+  const rows = DATA.audit.map(e => `<tr>
+    <td>${e.seq}</td><td class="mono">${esc(e.ts)}</td><td>${esc(e.event)}</td>
+    <td>${esc(e.caller)}</td><td class="mono">${esc(e.tool || "—")}</td>
+    <td>${esc(e.detail)}</td></tr>`).join("");
+  document.getElementById("view-audit").innerHTML = `
+    <table><tr><th>#</th><th>Time</th><th>Event</th><th>Caller</th><th>Tool</th>
+    <th>Detail</th></tr>${rows}</table>`;
+}
+
+function show(view) {
+  VIEWS.forEach(([id]) => {
+    document.getElementById("view-" + id).classList.toggle("active", id === view);
+  });
+  document.querySelectorAll("nav button").forEach(b =>
+    b.classList.toggle("active", b.dataset.view === view));
+}
+
+function init() {
+  const nav = document.getElementById("tabs");
+  nav.innerHTML = VIEWS.map(([id, label]) =>
+    `<button data-view="${id}">${label}</button>`).join("");
+  nav.querySelectorAll("button").forEach(b =>
+    b.addEventListener("click", () => show(b.dataset.view)));
+  renderBadges(); renderTranscripts(); renderTiers();
+  renderMonitor(); renderEval(); renderAudit();
+  show("transcripts");
+}
+
+fetch("snapshot.json")
+  .then(r => { if (!r.ok) throw new Error("no snapshot fetch"); return r.json(); })
+  .then(d => { DATA = d; init(); })
+  .catch(() => {
+    DATA = JSON.parse(document.getElementById("embedded-snapshot").textContent);
+    init();
+  });
+</script>
+</body>
+</html>

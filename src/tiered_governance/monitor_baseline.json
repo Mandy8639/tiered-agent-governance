@@ -1,0 +1,1 @@
+{"detection_recall":{"consistency":1.0,"grounding":1.0,"numeric_accuracy":1.0},"note":"Baseline detection recall for the planted-defect corpus, set when the corpus was designed: every planted defect detected and no clean output flagged. Drift reports compare each run against these rates.","recorded":"2026-12-01"}
